@@ -65,7 +65,7 @@ function resetOutputs() {
   els.semanticText.textContent = "-";
   els.pronunciationText.textContent = "-";
   els.prosodyText.textContent = "-";
-  els.culturalCards.textContent = "-";
+  els.culturalCards.innerHTML = '<span class="empty-state">暂无百科数据</span>';
   updateStats({});
 }
 
@@ -109,7 +109,9 @@ function escapeHtml(value) {
 }
 
 function renderCulturalCards(cards) {
-  if (!Array.isArray(cards) || cards.length === 0) return "-";
+  if (!Array.isArray(cards) || cards.length === 0) {
+    return '<span class="empty-state">暂无百科数据</span>';
+  }
   return cards
     .map((card) => {
       const title = card.term || card.id || "方言词";
@@ -141,12 +143,40 @@ function hitCount(items) {
 }
 
 function updateStats(rewrite) {
-  els.finalHitCount.textContent = Array.isArray(rewrite?.cultural_cards) ? rewrite.cultural_cards.length : 0;
-  els.pronHitCount.textContent = hitCount(rewrite?.pronunciation_rule_hits);
-  els.prosodyHitCount.textContent = hitCount(rewrite?.prosody_rule_hits);
-  els.ragHitRate.textContent = "未启用";
-  els.ragLatency.textContent = "-";
-  els.ragSimilarity.textContent = "-";
+  const data = rewrite || {};
+
+  // 百科最终命中次数
+  const cards = data.cultural_cards;
+  els.finalHitCount.textContent = Array.isArray(cards) ? String(cards.length) : "0";
+
+  // 发音规则命中
+  els.pronHitCount.textContent = hitCount(data.pronunciation_rule_hits);
+
+  // 韵律规则命中
+  els.prosodyHitCount.textContent = hitCount(data.prosody_rule_hits);
+
+  // RAG 命中率 (0~1 转换为百分比)
+  if (data.rag_hit_rate !== null && data.rag_hit_rate !== undefined) {
+    const rate = Number(data.rag_hit_rate);
+    els.ragHitRate.textContent = Number.isFinite(rate) ? `${(rate * 100).toFixed(1)}%` : "未启用";
+  } else {
+    els.ragHitRate.textContent = "未启用";
+  }
+
+  // RAG 耗时 (毫秒)
+  if (data.rag_latency_ms !== null && data.rag_latency_ms !== undefined) {
+    els.ragLatency.textContent = `${data.rag_latency_ms} ms`;
+  } else {
+    els.ragLatency.textContent = "-";
+  }
+
+  // 语义相似度 (top_score)
+  if (data.rag_top_score !== null && data.rag_top_score !== undefined) {
+    const score = Number(data.rag_top_score);
+    els.ragSimilarity.textContent = Number.isFinite(score) ? score.toFixed(3) : "-";
+  } else {
+    els.ragSimilarity.textContent = "-";
+  }
 }
 
 function buildForm() {
@@ -177,8 +207,21 @@ function renderSession(session, mainAudio) {
   els.semanticText.textContent = session.speech_text || "-";
   els.pronunciationText.textContent = session.instruction || "-";
   els.prosodyText.textContent = "CosyVoice v3-flash 实时合成，不等待 LLM 韵律层。";
-  els.culturalCards.textContent = "-";
-  updateStats({});
+
+  // 解析 rewrite 数据更新 RAG 看板与方言百科
+  const rewrite = session.rewrite;
+  if (rewrite) {
+    updateStats(rewrite);
+    if (Array.isArray(rewrite.cultural_cards) && rewrite.cultural_cards.length > 0) {
+      els.culturalCards.innerHTML = renderCulturalCards(rewrite.cultural_cards);
+    } else {
+      els.culturalCards.innerHTML = '<span class="empty-state">暂无百科数据</span>';
+    }
+  } else {
+    updateStats({});
+    els.culturalCards.innerHTML = '<span class="empty-state">暂无百科数据</span>';
+  }
+
   els.clonedNote.textContent = session.voice_cache_hit ? "已复用 CosyVoice 专属音色，正在实时播放。" : "CosyVoice v3-flash 正在实时播放。";
   els.goldNote.textContent = "当前公网主链路不再使用 Gold Teacher。";
 }
@@ -278,6 +321,15 @@ async function runFallbackPipeline(form) {
   els.recommendedOutput.textContent = routeLabel(tts.recommended_main_output || "cosyvoice_fallback");
   els.totalLatency.textContent = `${Math.round(payload.total_latency_ms || 0)} ms`;
   els.traceId.textContent = payload.trace_id || els.traceId.textContent;
+
+  // 非实时兜底路径也展示 RAG / 百科数据
+  if (payload.rewrite) {
+    updateStats(payload.rewrite);
+    if (Array.isArray(payload.rewrite.cultural_cards) && payload.rewrite.cultural_cards.length > 0) {
+      els.culturalCards.innerHTML = renderCulturalCards(payload.rewrite.cultural_cards);
+    }
+  }
+
   setStatus("非实时兜底音频已生成。", "success");
 }
 
@@ -322,3 +374,25 @@ async function submitPipeline(event) {
 
 els.form.addEventListener("submit", submitPipeline);
 checkHealth();
+
+// --- 方言百科移动端点击展开 ---
+// 手机端：点击 chip 切换 popover，点击外部收起
+els.culturalCards.addEventListener("click", (e) => {
+  const chip = e.target.closest(".culture-chip");
+  if (!chip) return;
+  const isTouch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+  if (isTouch) {
+    e.preventDefault();
+    const wasOpen = chip.classList.contains("open");
+    // 收起其他所有已展开的
+    els.culturalCards.querySelectorAll(".culture-chip.open").forEach((el) => el.classList.remove("open"));
+    if (!wasOpen) chip.classList.add("open");
+  }
+});
+
+// 点击页面其他位置关闭所有百科 popover
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".culture-card-list")) {
+    document.querySelectorAll(".culture-chip.open").forEach((el) => el.classList.remove("open"));
+  }
+});

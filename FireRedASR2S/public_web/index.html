@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>声临其境 Demo1</title>
+  <title>声临其境 | 濒危方言数字化保护</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <main class="shell">
     <header class="topbar">
       <div>
-        <p class="project">声临其境 Demo1</p>
-        <h1>CosyVoice 方言实时语音工作台</h1>
+        <p class="project">声临其境</p>
+        <h1>AI 赋能的中国濒危方言数字化保护与传承平台</h1>
       </div>
       <div class="status-pill" id="service-status">服务待检测</div>
     </header>
@@ -58,8 +58,8 @@
 
         <div class="stable-route">
           <div>
-            <strong>CosyVoice v3-flash 实时链路</strong>
-            <p>文本或 ASR 结果经本地轻量清洗后直接流式合成，不等待 LLM 方言改写。</p>
+            <strong>主链路：普通话/语音输入 → 方言语义理解 → CosyVoice 声音复刻 → CosyVoice v3-flash 实时方言语音输出</strong>
+            <p>上传音频或输入文本，经方言语义理解与 CosyVoice 声音复刻后，通过 v3-flash 实时合成方言语音。</p>
           </div>
           <span>LIVE</span>
         </div>
@@ -157,8 +157,8 @@
         <p id="prosody-text">-</p>
       </article>
       <article class="culture-panel">
-        <h3>文化百科悬浮卡</h3>
-        <div id="cultural-cards" class="culture-card-list">-</div>
+        <h3>方言百科</h3>
+        <div id="cultural-cards" class="culture-card-list"><span class="empty-state">暂无百科数据</span></div>
       </article>
     </section>
   </main>

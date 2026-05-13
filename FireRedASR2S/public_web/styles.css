@@ -403,7 +403,8 @@ audio {
 }
 
 .culture-chip:hover .culture-popover,
-.culture-chip:focus .culture-popover {
+.culture-chip:focus .culture-popover,
+.culture-chip.open .culture-popover {
   display: grid;
   gap: 6px;
 }
@@ -420,6 +421,64 @@ audio {
 .culture-popover small {
   color: var(--muted);
   font-style: normal;
+}
+
+.culture-popover strong {
+  font-size: 15px;
+  margin-bottom: 2px;
+}
+
+.culture-popover span {
+  line-height: 1.5;
+  margin-top: 2px;
+}
+
+.culture-popover small {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #8a9aa8;
+}
+
+/* Touch backdrop for mobile tap-to-close */
+.culture-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  background: transparent;
+  display: none;
+}
+
+.culture-chip.open + .culture-backdrop,
+.culture-chip.open .culture-backdrop {
+  display: block;
+}
+
+.empty-state {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 6px 0;
+  display: inline-block;
+}
+
+/* RAG metrics - highlight when data present */
+.metrics article strong {
+  transition: color 0.2s;
+}
+
+.metrics article.has-data strong {
+  color: var(--blue);
+}
+
+.metrics article strong.rag-high {
+  color: var(--green);
+  font-weight: 800;
+}
+
+/* Culture card list empty state */
+.culture-card-list:empty::before {
+  content: "暂无百科数据";
+  color: var(--muted);
+  font-size: 13px;
 }
 
 @media (max-width: 900px) {
