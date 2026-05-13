@@ -33,9 +33,17 @@ const els = {
 };
 
 const API_BASE = (() => {
-  if (window.__APP_API_BASE__) return String(window.__APP_API_BASE__).replace(/\/$/, "");
-  if (window.location.protocol === "file:") return "http://127.0.0.1:8002";
-  if (["127.0.0.1", "localhost"].includes(window.location.hostname) && window.location.port && window.location.port !== "8002") {
+  if (window.__APP_API_BASE__) {
+    return String(window.__APP_API_BASE__).replace(/\/$/, "");
+  }
+  if (window.location.protocol === "file:") {
+    return "http://127.0.0.1:8002";
+  }
+  if (
+    ["127.0.0.1", "localhost"].includes(window.location.hostname) &&
+    window.location.port &&
+    window.location.port !== "8002"
+  ) {
     return "http://127.0.0.1:8002";
   }
   if (window.location.port && window.location.port !== "8002") {
@@ -49,54 +57,41 @@ function setStatus(message, state) {
   els.statusText.className = `status ${state}`;
 }
 
-function resetOutputs() {
-  els.recommendedOutput.textContent = "生成中";
-  els.totalLatency.textContent = "-";
-  els.traceId.textContent = "-";
-  els.errorText.textContent = "无错误";
-  els.clonedAudio.removeAttribute("src");
-  els.clonedAudio.load();
-  els.clonedDownload.classList.add("hidden");
-  els.goldAudio.removeAttribute("src");
-  els.goldAudio.load();
-  els.goldDownload.classList.add("hidden");
-  els.asrText.textContent = "-";
-  els.reviewedText.textContent = "-";
-  els.semanticText.textContent = "-";
-  els.pronunciationText.textContent = "-";
-  els.prosodyText.textContent = "-";
-  els.culturalCards.innerHTML = '<span class="empty-state">暂无百科数据</span>';
-  updateStats({});
+function routeLabel(value) {
+  const labels = {
+    cloned_dialect: "CosyVoice 声音复刻方言音频",
+    gold_teacher: "基础参考音频",
+    voice_matched: "Voice Matched",
+    baseline: "基础参考音频",
+    clone: "CosyVoice 声音复刻方言音频",
+    legacy_text_clone: "CosyVoice 声音复刻方言音频",
+  };
+  return labels[value] || value || "基础参考音频";
 }
 
-async function checkHealth() {
-  try {
-    const resp = await fetch(`${API_BASE}/healthz`, { method: "GET" });
-    if (!resp.ok) throw new Error("healthz failed");
-    const payload = await resp.json();
-    const runtime = payload.runtime || {};
-    els.serviceStatus.textContent = `服务在线 · ${runtime.cosyvoice_target_model || payload.default_voice || "CosyVoice"}`;
-    els.serviceStatus.className = "status-pill ok";
-  } catch {
-    els.serviceStatus.textContent = "服务未连接";
-    els.serviceStatus.className = "status-pill bad";
+function setAudioCard(audioEl, linkEl, noteEl, route, emptyMessage) {
+  const audioUrl = route?.audio_url || "";
+  if (audioUrl) {
+    audioEl.src = audioUrl;
+    linkEl.href = audioUrl;
+    linkEl.classList.remove("hidden");
+    noteEl.textContent = route?.route_reason || "已生成。";
+    return;
   }
+  audioEl.removeAttribute("src");
+  audioEl.load();
+  linkEl.removeAttribute("href");
+  linkEl.classList.add("hidden");
+  noteEl.textContent = route?.error || route?.fallback_reason || emptyMessage;
 }
 
 function readJsonError(payload) {
   if (!payload) return "请求失败";
   if (typeof payload.detail === "string") return payload.detail;
-  if (Array.isArray(payload.detail)) return payload.detail.map((item) => item.msg || JSON.stringify(item)).join("；");
+  if (Array.isArray(payload.detail)) {
+    return payload.detail.map((item) => item.msg || JSON.stringify(item)).join("；");
+  }
   return "请求失败";
-}
-
-function routeLabel(value) {
-  const labels = {
-    cosyvoice_realtime: "CosyVoice 实时方言语音",
-    cosyvoice_fallback: "CosyVoice 非实时兜底音频",
-    cloned_dialect: "CosyVoice 方言音频",
-  };
-  return labels[value] || value || "CosyVoice 实时方言语音";
 }
 
 function escapeHtml(value) {
@@ -107,6 +102,10 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
 }
+
+/* ========================================================================
+   方言百科 · 文化卡片渲染
+   ======================================================================== */
 
 function renderCulturalCards(cards) {
   if (!Array.isArray(cards) || cards.length === 0) {
@@ -137,262 +136,332 @@ function renderCulturalCards(cards) {
     .join("");
 }
 
-function hitCount(items) {
-  if (!Array.isArray(items)) return 0;
-  return items.reduce((total, item) => total + Math.max(1, Number(item?.count || 0) || 0), 0);
+/* ========================================================================
+   方言百科 · 移动端点击展开
+   - 桌面端 hover 显示 popover（纯 CSS）
+   - 手机端点击切换 .open 类
+   - 点击 chip 外部自动收起
+   ======================================================================== */
+
+function attachCultureClick() {
+  // 移除旧的监听器再挂载，避免重复
+  const list = els.culturalCards;
+  if (!list) return;
+  // 使用事件委托：只在容器上挂一个监听
+  // 通过标记防止重复绑定
+  if (list.dataset.cultureBound === "true") return;
+  list.dataset.cultureBound = "true";
+
+  list.addEventListener("click", function onClickChip(e) {
+    const chip = e.target.closest(".culture-chip");
+    if (!chip) return;
+    const isTouch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+    if (isTouch) {
+      e.preventDefault();
+      const wasOpen = chip.classList.contains("open");
+      // 收起其他所有 chip
+      list.querySelectorAll(".culture-chip.open").forEach(function (el) {
+        el.classList.remove("open");
+      });
+      if (!wasOpen) chip.classList.add("open");
+    }
+  });
 }
 
-function updateStats(rewrite) {
-  const data = rewrite || {};
+// 点击页面任意位置关闭所有百科 popover
+document.addEventListener("click", function closeAllPopovers(e) {
+  if (!e.target.closest(".culture-card-list")) {
+    document.querySelectorAll(".culture-chip.open").forEach(function (el) {
+      el.classList.remove("open");
+    });
+  }
+});
 
-  // 百科最终命中次数
-  const cards = data.cultural_cards;
+/* ========================================================================
+   RAG 指标 · 数值工具函数
+   ======================================================================== */
+
+function hitCount(items) {
+  if (!Array.isArray(items)) return 0;
+  return items.reduce(function (total, item) {
+    return total + Math.max(1, Number(item?.count || 0) || 0);
+  }, 0);
+}
+
+function pickFirstNumber() {
+  for (var i = 0; i < arguments.length; i++) {
+    var value = arguments[i];
+    if (value === null || value === undefined || value === "") continue;
+    var numeric = Number(value);
+    if (Number.isFinite(numeric)) return numeric;
+  }
+  return null;
+}
+
+function formatPercent(value) {
+  if (!Number.isFinite(value)) return "-";
+  var normalized = value <= 1 ? value * 100 : value;
+  return normalized.toFixed(normalized >= 10 ? 1 : 2) + "%";
+}
+
+function formatMs(value) {
+  if (!Number.isFinite(value)) return "-";
+  return Math.round(value) + " ms";
+}
+
+/* ========================================================================
+   RAG 看板 · 指标更新
+   ======================================================================== */
+
+function updateStats(rewrite) {
+  var data = rewrite || {};
+
+  // 1. 最终命中次数 = cultural_cards 数量（百科卡片数）
+  var cards = data.cultural_cards;
   els.finalHitCount.textContent = Array.isArray(cards) ? String(cards.length) : "0";
 
-  // 发音规则命中
-  els.pronHitCount.textContent = hitCount(data.pronunciation_rule_hits);
+  // 2. 发音规则命中
+  els.pronHitCount.textContent = String(hitCount(data.pronunciation_rule_hits));
 
-  // 韵律规则命中
-  els.prosodyHitCount.textContent = hitCount(data.prosody_rule_hits);
+  // 3. 韵律规则命中
+  els.prosodyHitCount.textContent = String(hitCount(data.prosody_rule_hits));
 
-  // RAG 命中率 (0~1 转换为百分比)
-  if (data.rag_hit_rate !== null && data.rag_hit_rate !== undefined) {
-    const rate = Number(data.rag_hit_rate);
-    els.ragHitRate.textContent = Number.isFinite(rate) ? `${(rate * 100).toFixed(1)}%` : "未启用";
+  // 4. RAG 命中率
+  var rate = pickFirstNumber(data.rag_hit_rate);
+  if (rate !== null) {
+    els.ragHitRate.textContent = formatPercent(rate);
   } else {
     els.ragHitRate.textContent = "未启用";
   }
 
-  // RAG 耗时 (毫秒)
-  if (data.rag_latency_ms !== null && data.rag_latency_ms !== undefined) {
-    els.ragLatency.textContent = `${data.rag_latency_ms} ms`;
-  } else {
-    els.ragLatency.textContent = "-";
-  }
+  // 5. RAG 耗时
+  var latency = pickFirstNumber(data.rag_latency_ms);
+  els.ragLatency.textContent = formatMs(latency);
 
-  // 语义相似度 (top_score)
-  if (data.rag_top_score !== null && data.rag_top_score !== undefined) {
-    const score = Number(data.rag_top_score);
-    els.ragSimilarity.textContent = Number.isFinite(score) ? score.toFixed(3) : "-";
-  } else {
-    els.ragSimilarity.textContent = "-";
+  // 6. 语义相似度
+  var similarity = pickFirstNumber(data.rag_top_score);
+  if (similarity === null) {
+    // fallback: 从 rag_hits 数组提取最大分数
+    var hits = [];
+    for (var k = 0; k < ["rag_hits", "pronunciation_rag_hits"].length; k++) {
+      var key = ["rag_hits", "pronunciation_rag_hits"][k];
+      if (Array.isArray(data[key])) hits.push.apply(hits, data[key]);
+    }
+    if (hits.length > 0) {
+      var scores = hits
+        .map(function (h) { return pickFirstNumber(h.semantic_similarity, h.similarity, h.score); })
+        .filter(function (v) { return v !== null; });
+      if (scores.length > 0) similarity = Math.max.apply(Math, scores);
+    }
+  }
+  els.ragSimilarity.textContent = similarity === null ? "-" : formatPercent(similarity);
+}
+
+/* ========================================================================
+   输出重置
+   ======================================================================== */
+
+function resetOutputs() {
+  els.recommendedOutput.textContent = "生成中";
+  els.totalLatency.textContent = "-";
+  els.traceId.textContent = "-";
+  els.errorText.textContent = "无错误";
+  els.culturalCards.innerHTML = '<span class="empty-state">暂无百科数据</span>';
+  updateStats({});
+}
+
+/* ========================================================================
+   服务健康检查
+   ======================================================================== */
+
+async function checkHealth() {
+  try {
+    var resp = await fetch(API_BASE + "/healthz", { method: "GET" });
+    if (!resp.ok) throw new Error("healthz failed");
+    var payload = await resp.json();
+    els.serviceStatus.textContent = "服务在线 · " + (payload.default_voice || "Kiki");
+    els.serviceStatus.className = "status-pill ok";
+  } catch (_) {
+    els.serviceStatus.textContent = "服务未连接";
+    els.serviceStatus.className = "status-pill bad";
   }
 }
 
-function buildForm() {
-  const mainAudio = els.inputAudio.files?.[0];
-  const speakerRefAudio = els.speakerRefAudio.files?.[0];
-  const inputText = els.inputText.value.trim();
+/* ========================================================================
+   主提交流程
+   ======================================================================== */
+
+async function submitPipeline(event) {
+  event.preventDefault();
+  var mainAudio = els.inputAudio.files ? els.inputAudio.files[0] : null;
+  var speakerRefAudio = els.speakerRefAudio.files ? els.speakerRefAudio.files[0] : null;
+  var inputText = els.inputText.value.trim();
   if (!mainAudio && !inputText) {
-    throw new Error("请上传主音频或输入文本。");
+    setStatus("请上传主音频或输入文本。", "error");
+    return;
   }
-  const [targetDialect, dialectStyle] = els.targetDialect.value.split(":");
-  const form = new FormData();
+
+  var dialectParts = els.targetDialect.value.split(":");
+  var targetDialect = dialectParts[0];
+  var dialectStyle = dialectParts[1] || "general";
+
+  var form = new FormData();
   if (mainAudio) form.append("file", mainAudio);
   if (speakerRefAudio) form.append("speaker_ref_audio", speakerRefAudio);
   if (inputText) form.append("text", inputText);
   form.append("enable_punc", "true");
+  form.append("enable_rewrite", "true");
+  form.append("enable_tts", "true");
+  form.append("segment_max_len", "28");
+  form.append("voice", els.voice.value);
   form.append("target_dialect", targetDialect);
   form.append("dialect_style", dialectStyle);
   form.append("voice_clone_enabled", speakerRefAudio ? "true" : "false");
-  form.append("voice_clone_provider", "cosyvoice");
-  return { form, mainAudio, speakerRefAudio };
-}
+  form.append("voice_clone_provider", speakerRefAudio ? "cosyvoice" : "none");
 
-function renderSession(session, mainAudio) {
-  els.recommendedOutput.textContent = routeLabel("cosyvoice_realtime");
-  els.traceId.textContent = session.trace_id || "-";
-  els.asrText.textContent = session.asr?.punc_text || session.asr?.text || (mainAudio ? "-" : "文本输入，无 ASR");
-  els.reviewedText.textContent = session.speech_text || "-";
-  els.semanticText.textContent = session.speech_text || "-";
-  els.pronunciationText.textContent = session.instruction || "-";
-  els.prosodyText.textContent = "CosyVoice v3-flash 实时合成，不等待 LLM 韵律层。";
-
-  // 解析 rewrite 数据更新 RAG 看板与方言百科
-  const rewrite = session.rewrite;
-  if (rewrite) {
-    updateStats(rewrite);
-    if (Array.isArray(rewrite.cultural_cards) && rewrite.cultural_cards.length > 0) {
-      els.culturalCards.innerHTML = renderCulturalCards(rewrite.cultural_cards);
-    } else {
-      els.culturalCards.innerHTML = '<span class="empty-state">暂无百科数据</span>';
-    }
-  } else {
-    updateStats({});
-    els.culturalCards.innerHTML = '<span class="empty-state">暂无百科数据</span>';
-  }
-
-  els.clonedNote.textContent = session.voice_cache_hit ? "已复用 CosyVoice 专属音色，正在实时播放。" : "CosyVoice v3-flash 正在实时播放。";
-  els.goldNote.textContent = "当前公网主链路不再使用 Gold Teacher。";
-}
-
-function websocketUrl(url) {
-  if (url) return url;
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const base = API_BASE || `${window.location.protocol}//${window.location.host}`;
-  return base.replace(/^https?:/, proto);
-}
-
-async function playRealtime(session) {
-  if (!("MediaSource" in window) || !MediaSource.isTypeSupported("audio/mpeg")) {
-    throw new Error("当前浏览器不支持 MP3 流式播放。");
-  }
-  const mediaSource = new MediaSource();
-  const chunks = [];
-  let sourceBuffer = null;
-  let opened = false;
-  let finished = false;
-  const startedAt = performance.now();
-  const objectUrl = URL.createObjectURL(mediaSource);
-  els.clonedAudio.src = objectUrl;
-  els.clonedAudio.play().catch(() => {});
-
-  function pump() {
-    if (!sourceBuffer || sourceBuffer.updating || chunks.length === 0) return;
-    sourceBuffer.appendBuffer(chunks.shift());
-  }
-
-  mediaSource.addEventListener("sourceopen", () => {
-    opened = true;
-    sourceBuffer = mediaSource.addSourceBuffer("audio/mpeg");
-    sourceBuffer.addEventListener("updateend", () => {
-      pump();
-      if (finished && chunks.length === 0 && !sourceBuffer.updating && mediaSource.readyState === "open") {
-        mediaSource.endOfStream();
-      }
-    });
-    pump();
-  });
-
-  const streamUrl = websocketUrl(session.stream_url);
-  const ws = new WebSocket(streamUrl);
-  ws.binaryType = "arraybuffer";
-
-  await new Promise((resolve, reject) => {
-    ws.onopen = () => setStatus("CosyVoice 已连接，等待首个音频片段...", "loading");
-    ws.onerror = () => reject(new Error("实时 WebSocket 连接失败。"));
-    ws.onmessage = (event) => {
-      if (typeof event.data === "string") {
-        let payload = {};
-        try {
-          payload = JSON.parse(event.data);
-        } catch {
-          payload = { type: "message", message: event.data };
-        }
-        if (payload.type === "error") {
-          reject(new Error(payload.message || "实时合成失败。"));
-        }
-        if (payload.type === "done") {
-          finished = true;
-          els.totalLatency.textContent = `${Math.round(performance.now() - startedAt)} ms`;
-          setStatus("实时播放完成。", "success");
-          resolve();
-        }
-        return;
-      }
-      chunks.push(event.data);
-      if (opened) pump();
-      if (els.clonedAudio.paused) els.clonedAudio.play().catch(() => {});
-      setStatus("正在实时播放 CosyVoice 方言语音...", "loading");
-    };
-    ws.onclose = () => {
-      finished = true;
-      if (!sourceBuffer && chunks.length === 0) reject(new Error("实时连接关闭，未收到音频。"));
-    };
-  });
-}
-
-async function runFallbackPipeline(form) {
-  setStatus("实时播放不可用，正在生成非实时兜底音频...", "loading");
-  form.set("enable_rewrite", "false");
-  form.set("enable_tts", "true");
-  form.set("segment_max_len", "28");
-  const resp = await fetch(`${API_BASE}/api/v1/dialect/pipeline`, { method: "POST", body: form });
-  const payload = await resp.json();
-  if (!resp.ok) throw new Error(readJsonError(payload));
-  const tts = payload.tts || {};
-  const route = tts.cosyvoice_fallback || tts.cloned_dialect || tts.voice_matched || {};
-  const audioUrl = route.audio_url || tts.audio_url || "";
-  if (!audioUrl) throw new Error(route.error || tts.error || "非实时兜底音频未生成。");
-  els.clonedAudio.src = audioUrl;
-  els.clonedDownload.href = audioUrl;
-  els.clonedDownload.classList.remove("hidden");
-  els.clonedNote.textContent = route.route_reason || "已生成 CosyVoice 非实时兜底音频。";
-  els.recommendedOutput.textContent = routeLabel(tts.recommended_main_output || "cosyvoice_fallback");
-  els.totalLatency.textContent = `${Math.round(payload.total_latency_ms || 0)} ms`;
-  els.traceId.textContent = payload.trace_id || els.traceId.textContent;
-
-  // 非实时兜底路径也展示 RAG / 百科数据
-  if (payload.rewrite) {
-    updateStats(payload.rewrite);
-    if (Array.isArray(payload.rewrite.cultural_cards) && payload.rewrite.cultural_cards.length > 0) {
-      els.culturalCards.innerHTML = renderCulturalCards(payload.rewrite.cultural_cards);
-    }
-  }
-
-  setStatus("非实时兜底音频已生成。", "success");
-}
-
-async function submitPipeline(event) {
-  event.preventDefault();
-  const startedAt = performance.now();
-  let built;
-  try {
-    built = buildForm();
-  } catch (error) {
-    setStatus(error.message, "error");
-    return;
-  }
   els.submitBtn.disabled = true;
   resetOutputs();
-  setStatus("正在准备 CosyVoice 实时会话...", "loading");
+  setStatus(
+    speakerRefAudio
+      ? "正在用 CosyVoice 生成复刻方言语音..."
+      : "正在生成基础参考音频...",
+    "loading"
+  );
 
   try {
-    const resp = await fetch(`${API_BASE}/api/v1/dialect/realtime-session`, {
+    var resp = await fetch(API_BASE + "/api/v1/dialect/pipeline", {
       method: "POST",
-      body: built.form,
+      body: form,
     });
-    const session = await resp.json();
-    if (!resp.ok) throw new Error(readJsonError(session));
-    renderSession(session, built.mainAudio);
-    await playRealtime(session);
-    els.totalLatency.textContent = `${Math.round(performance.now() - startedAt)} ms`;
+    var payload = await resp.json();
+    if (!resp.ok) throw new Error(readJsonError(payload));
+
+    var tts = payload.tts || {};
+    var goldTeacher = tts.gold_teacher || {};
+    var clonedDialect = tts.cloned_dialect || tts.legacy_text_clone || {};
+    var asr = payload.asr || {};
+    var review = payload.review || {};
+    var rewrite = payload.rewrite || {};
+
+    els.recommendedOutput.textContent = routeLabel(tts.recommended_main_output);
+    els.totalLatency.textContent = Math.round(payload.total_latency_ms || 0) + " ms";
+    els.traceId.textContent = payload.trace_id || "-";
+
+    var cloneError = clonedDialect.error || "";
+    var cloneFallback = clonedDialect.fallback_reason || "";
+    els.errorText.textContent =
+      cloneError ||
+      goldTeacher.error ||
+      (speakerRefAudio && cloneFallback ? cloneFallback : "无错误");
+
+    els.asrText.textContent =
+      asr.punc_text || asr.text || (mainAudio ? "-" : "文本输入，无 ASR");
+    els.reviewedText.textContent = review.asr_reviewed_text || "-";
+    els.semanticText.textContent =
+      rewrite.semantic_text || rewrite.dialect_text || "-";
+    els.pronunciationText.textContent = rewrite.pronunciation_text || "-";
+    els.prosodyText.textContent = rewrite.prosody_text || "-";
+
+    // 更新 RAG 看板
+    updateStats(rewrite);
+
+    // 更新方言百科卡片
+    els.culturalCards.innerHTML = renderCulturalCards(rewrite.cultural_cards);
+
+    setAudioCard(
+      els.clonedAudio,
+      els.clonedDownload,
+      els.clonedNote,
+      clonedDialect,
+      speakerRefAudio
+        ? "CosyVoice 声音复刻方言音频暂未生成。"
+        : "未上传音色参考音频，未执行声音复刻。"
+    );
+    setAudioCard(
+      els.goldAudio,
+      els.goldDownload,
+      els.goldNote,
+      goldTeacher,
+      "基础参考音频暂未生成。"
+    );
+    setStatus("处理完成。", "success");
   } catch (error) {
-    const message = error instanceof Error ? error.message : "实时链路失败。";
+    var message = error instanceof Error ? error.message : "请求失败";
     els.errorText.textContent = message;
-    try {
-      await runFallbackPipeline(built.form);
-    } catch (fallbackError) {
-      const fallbackMessage = fallbackError instanceof Error ? fallbackError.message : "请求失败";
-      els.errorText.textContent = `${message} ${fallbackMessage}`;
-      setStatus(fallbackMessage, "error");
-    }
+    setStatus(message, "error");
   } finally {
     els.submitBtn.disabled = false;
   }
 }
 
+/* ========================================================================
+   录音功能（移动端 / 桌面端）
+   ======================================================================== */
+
+(function initRecording() {
+  var recordBtn = document.getElementById("record-btn");
+  var recordBtnText = document.getElementById("record-btn-text");
+  if (!recordBtn) return;
+
+  var mediaRecorder = null;
+  var audioChunks = [];
+  var isRecording = false;
+
+  recordBtn.addEventListener("click", async function () {
+    if (isRecording) {
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      }
+      return;
+    }
+
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      isRecording = true;
+      recordBtn.classList.add("recording");
+      if (recordBtnText) recordBtnText.textContent = "停止";
+      audioChunks = [];
+
+      var mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : "audio/webm";
+      mediaRecorder = new MediaRecorder(stream, { mimeType: mimeType });
+
+      mediaRecorder.ondataavailable = function (e) {
+        if (e.data.size > 0) audioChunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = function () {
+        stream.getTracks().forEach(function (t) {
+          t.stop();
+        });
+        isRecording = false;
+        recordBtn.classList.remove("recording");
+        if (recordBtnText) recordBtnText.textContent = "录制";
+
+        if (audioChunks.length === 0) return;
+        var blob = new Blob(audioChunks, { type: "audio/webm" });
+        var file = new File([blob], "recording.webm", { type: "audio/webm" });
+        var dt = new DataTransfer();
+        dt.items.add(file);
+        els.inputAudio.files = dt.files;
+        setStatus("已录制音频，可提交转换。", "success");
+      };
+
+      mediaRecorder.start();
+      setStatus("录音中...", "loading");
+    } catch (err) {
+      isRecording = false;
+      recordBtn.classList.remove("recording");
+      if (recordBtnText) recordBtnText.textContent = "录制";
+      setStatus("无法访问麦克风，请检查权限。", "error");
+    }
+  });
+})();
+
+/* ========================================================================
+   启动
+   ======================================================================== */
+
 els.form.addEventListener("submit", submitPipeline);
 checkHealth();
-
-// --- 方言百科移动端点击展开 ---
-// 手机端：点击 chip 切换 popover，点击外部收起
-els.culturalCards.addEventListener("click", (e) => {
-  const chip = e.target.closest(".culture-chip");
-  if (!chip) return;
-  const isTouch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
-  if (isTouch) {
-    e.preventDefault();
-    const wasOpen = chip.classList.contains("open");
-    // 收起其他所有已展开的
-    els.culturalCards.querySelectorAll(".culture-chip.open").forEach((el) => el.classList.remove("open"));
-    if (!wasOpen) chip.classList.add("open");
-  }
-});
-
-// 点击页面其他位置关闭所有百科 popover
-document.addEventListener("click", (e) => {
-  if (!e.target.closest(".culture-card-list")) {
-    document.querySelectorAll(".culture-chip.open").forEach((el) => el.classList.remove("open"));
-  }
-});

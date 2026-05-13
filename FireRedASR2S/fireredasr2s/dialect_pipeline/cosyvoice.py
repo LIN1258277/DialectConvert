@@ -112,16 +112,17 @@ def synthesize_cosyvoice_http(
         "input": {
             "text": cleaned,
             "voice": voice,
+        },
+        "parameters": {
             "format": cfg.cosyvoice_audio_format,
             "sample_rate": cfg.cosyvoice_sample_rate,
+            "instruction": instruction,
         },
     }
-    if _supports_freeform_instruction(voice, cfg):
-        payload["input"]["instruction"] = instruction
     started_at = time.perf_counter()
     try:
         raw = _post_json(
-            f"{cfg.cosyvoice_base_url}/services/audio/tts/SpeechSynthesizer",
+            f"{cfg.cosyvoice_base_url}/services/aigc/multimodal-generation/generation",
             payload,
             cfg.qwen_tts_api_key,
             cfg.timeout_s,
@@ -169,28 +170,14 @@ def stream_cosyvoice_websocket(
     cleaned = clean_realtime_speech_text(text)
     if not cleaned:
         raise RuntimeError("Missing text for CosyVoice realtime synthesis.")
-    if not cfg.qwen_tts_api_key:
-        raise RuntimeError("Missing DASHSCOPE_API_KEY or QWEN_TTS_API_KEY for CosyVoice realtime synthesis.")
     instruction = cosyvoice_instruction(target_dialect)
     task_id = str(uuid.uuid4())
     headers = [
-        f"Authorization: bearer {cfg.qwen_tts_api_key}",
+        f"Authorization: Bearer {cfg.qwen_tts_api_key}",
         "X-DashScope-DataInspection: enable",
     ]
     ws = websocket.create_connection(cfg.cosyvoice_ws_url, header=headers, timeout=max(10, cfg.timeout_s))
     try:
-        parameters = {
-            "text_type": "PlainText",
-            "voice": voice,
-            "format": cfg.cosyvoice_audio_format,
-            "sample_rate": cfg.cosyvoice_sample_rate,
-            "volume": 50,
-            "rate": 1,
-            "pitch": 1,
-            "enable_ssml": False,
-        }
-        if _supports_freeform_instruction(voice, cfg):
-            parameters["instruction"] = instruction
         run_task = {
             "header": {
                 "action": "run-task",
@@ -202,26 +189,24 @@ def stream_cosyvoice_websocket(
                 "task": "tts",
                 "function": "SpeechSynthesizer",
                 "model": cfg.cosyvoice_target_model,
-                "parameters": parameters,
+                "parameters": {
+                    "text_type": "PlainText",
+                    "voice": voice,
+                    "format": cfg.cosyvoice_audio_format,
+                    "sample_rate": cfg.cosyvoice_sample_rate,
+                    "volume": 50,
+                    "rate": 1,
+                    "pitch": 1,
+                    "enable_ssml": False,
+                    "instruction": instruction,
+                },
                 "input": {},
             },
         }
         ws.send(json.dumps(run_task, ensure_ascii=False))
         send_event({"type": "cosyvoice_started", "task_id": task_id, "model": cfg.cosyvoice_target_model})
-        while True:
-            message = ws.recv()
-            if isinstance(message, bytes):
-                send_audio(message)
-                continue
-            payload = _json_or_text(message)
-            send_event({"type": "cosyvoice_event", "payload": payload})
-            if _event_name(payload) == "task-started":
-                break
-            if _is_terminal_event(payload):
-                raise RuntimeError(f"CosyVoice task ended before text was sent: {payload}")
-
-        ws.send(json.dumps({"header": {"action": "continue-task", "task_id": task_id, "streaming": "duplex"}, "payload": {"input": {"text": cleaned}}}, ensure_ascii=False))
-        ws.send(json.dumps({"header": {"action": "finish-task", "task_id": task_id, "streaming": "duplex"}, "payload": {"input": {}}}, ensure_ascii=False))
+        ws.send(json.dumps({"header": {"action": "continue-task", "task_id": task_id}, "payload": {"input": {"text": cleaned}}}, ensure_ascii=False))
+        ws.send(json.dumps({"header": {"action": "finish-task", "task_id": task_id}, "payload": {"input": {}}}, ensure_ascii=False))
 
         while True:
             message = ws.recv()
@@ -351,11 +336,6 @@ def _sanitize_prefix(prefix: str) -> str:
     return value[:12]
 
 
-def _supports_freeform_instruction(voice: str, cfg: Step2Config) -> bool:
-    system_voice = (cfg.cosyvoice_system_voice or "").strip()
-    return bool(voice and voice != system_voice)
-
-
 def _error_result(error: str, cfg: Step2Config, voice: str) -> dict[str, Any]:
     return {
         "ok": False,
@@ -380,11 +360,8 @@ def _json_or_text(message: str) -> Any:
 
 
 def _is_terminal_event(payload: Any) -> bool:
-    return _event_name(payload) in {"task-finished", "task-failed", "task-canceled", "task-ended"}
-
-
-def _event_name(payload: Any) -> str:
     if not isinstance(payload, dict):
-        return ""
+        return False
     header = payload.get("header") or {}
-    return str(header.get("event") or header.get("status") or "").lower()
+    event = str(header.get("event") or header.get("status") or "").lower()
+    return event in {"task-finished", "task-failed", "task-canceled", "task-ended"}
